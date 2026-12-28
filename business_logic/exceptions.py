@@ -1,0 +1,1 @@
+class BusinessValidationError(Exception): pass
