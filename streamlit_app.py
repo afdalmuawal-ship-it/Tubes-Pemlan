@@ -1,6 +1,8 @@
 """Versi demo untuk hosting di Streamlit. Alamat database TIDAK ditulis di sini."""
 import os
-from datetime import date, time
+import threading
+from collections import deque
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 
 import streamlit as st
@@ -53,12 +55,41 @@ def pilih_lapangan(label, key, awal=None):
                         format_func=lambda i: f"{lapangan[i]['nama']} - Rp{lapangan[i]['harga_per_jam']:,.0f}/jam")
 
 
+@st.cache_resource
+def ruang_chat():
+    # Dipakai bersama oleh semua pengunjung; kosong lagi jika aplikasi dimulai ulang.
+    return {"pesan": deque(maxlen=50), "otomatis": 0.0, "kunci": threading.Lock()}
+
+
+def tambah_pesan(pengirim, teks):
+    jam = datetime.now(timezone(timedelta(hours=8))).strftime("%H:%M:%S")  # WITA
+    ruang_chat()["pesan"].append(f"[{jam}] {pengirim}: {teks}")
+
+
+@st.fragment(run_every="5s")  # hanya bagian chat yang disegarkan
+def chat():
+    ruang = ruang_chat()
+    nama = st.text_input("Nama Anda", "Pengunjung", max_chars=30, key="chat_nama")
+    teks = st.chat_input("Ketik pesan...", max_chars=300)
+    if teks:
+        tambah_pesan(nama.strip() or "Pengunjung", teks)
+    with ruang["kunci"]:
+        sekarang = datetime.now().timestamp()
+        if sekarang - ruang["otomatis"] >= 300:  # pesan otomatis tiap 5 menit
+            ruang["otomatis"] = sekarang
+            aktif = sum(b["status"] != "DIBATALKAN" for b in logic.daftar_booking())
+            tambah_pesan("MONITORING", f"Booking aktif saat ini {aktif}")
+    with st.container(height=300):
+        for baris in list(ruang["pesan"]):
+            st.text(baris)
+
+
 st.title("Booking Lapangan Olahraga")
 if "pesan" in st.session_state:
     st.success(st.session_state.pop("pesan"))
 
-tab_booking, tab_kelola, tab_ulasan, tab_dashboard, tab_audit = st.tabs(
-    ["Buat Booking", "Kelola Booking", "Ulasan AI", "Dashboard", "Audit Log"])
+tab_booking, tab_kelola, tab_ulasan, tab_dashboard, tab_audit, tab_chat = st.tabs(
+    ["Buat Booking", "Kelola Booking", "Ulasan AI", "Dashboard", "Audit Log", "Chat"])
 
 with tab_booking:
     with st.form("baru"):
@@ -137,3 +168,6 @@ with tab_audit:
     # Alamat IP sengaja tidak ditampilkan karena halaman ini publik.
     st.dataframe([{"waktu": x["waktu"], "endpoint": x["endpoint"], "status": x["status_code"]}
                   for x in data_access.ambil_audit()])
+
+with tab_chat:
+    chat()
